@@ -18,6 +18,7 @@ import me.mrCookieSlime.CSCoreLibPlugin.Configuration.Config;
 import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
 import me.mrCookieSlime.Slimefun.api.BlockStorage;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.event.block.BlockBreakEvent;
@@ -25,9 +26,7 @@ import org.bukkit.inventory.ItemStack;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 public class MassFabricator extends SlimefunItem implements InventoryBlock, EnergyNetComponent, PoweredMachine {
 
@@ -40,9 +39,11 @@ public class MassFabricator extends SlimefunItem implements InventoryBlock, Ener
     private static final int[] INPUT_SLOTS = new int[] {10, 11};
     private static final int OUTPUT_SLOT = 15;
     private static final int PROGRESS_SLOT = 13;
-    private static final int PROGRESS_AMOUNT = 200; // Divide by 2 for seconds it takes
+    static final int PROGRESS_AMOUNT = 200; // Divide by 2 for seconds it takes
+    static final String PROGRESS_KEY = "mass-fabricator-progress";
 
-    private static final Map<BlockPosition, Integer> progress = new HashMap<>();
+    private static final MachineProgressStore PROGRESS_STORE =
+        new MachineProgressStore(PROGRESS_KEY, PROGRESS_AMOUNT, 0);
 
     private static final CustomItemStack progressItem = new CustomItemStack(Items.UU_MATTER.getType(), "&7Progress");
 
@@ -60,7 +61,13 @@ public class MassFabricator extends SlimefunItem implements InventoryBlock, Ener
             new BlockBreakHandler(false, false) {
                 @Override
                 public void onPlayerBreak(BlockBreakEvent event, ItemStack item, List<ItemStack> drops) {
-                    BlockMenu blockMenu = BlockStorage.getInventory(event.getBlock());
+                    Block block = event.getBlock();
+                    Location location = block.getLocation();
+                    BlockPosition pos = new BlockPosition(block.getWorld(), block.getX(), block.getY(), block.getZ());
+                    int refundedScrap = PROGRESS_STORE.clear(pos, location);
+                    drops.addAll(MachineProgressStore.buildRefundDrops(refundedScrap, Items.SCRAP));
+
+                    BlockMenu blockMenu = BlockStorage.getInventory(block);
                     if (blockMenu != null) {
                         blockMenu.dropItems(blockMenu.getLocation(), INPUT_SLOTS);
                         blockMenu.dropItems(blockMenu.getLocation(), OUTPUT_SLOT);
@@ -117,24 +124,26 @@ public class MassFabricator extends SlimefunItem implements InventoryBlock, Ener
         if (!Items.SCRAP.getItem().isItem(input2)) {
             input2 = null;
         }
-        if (input == null && input2 == null) {
+
+        final Location location = b.getLocation();
+        final BlockPosition pos = new BlockPosition(b.getWorld(), b.getX(), b.getY(), b.getZ());
+        int currentProgress = PROGRESS_STORE.load(pos, location);
+
+        if (currentProgress < PROGRESS_AMOUNT && input == null && input2 == null) {
             return;
         }
-
-        final BlockPosition pos = new BlockPosition(b.getWorld(), b.getX(), b.getY(), b.getZ());
-        int currentProgress = progress.getOrDefault(pos, 0);
 
         if (!takePower(b)) {
             return;
         }
 
-        // Process first tick - remove an input and put it in map.
-        if (currentProgress != PROGRESS_AMOUNT) {
+        // Process tick - consume one scrap and persist progress across restarts.
+        if (currentProgress < PROGRESS_AMOUNT) {
             if (input != null)
                 inv.consumeItem(INPUT_SLOTS[0]);
             else
                 inv.consumeItem(INPUT_SLOTS[1]);
-            progress.put(pos, ++currentProgress);
+            PROGRESS_STORE.save(pos, location, ++currentProgress);
             ChestMenuUtils.updateProgressbar(inv, PROGRESS_SLOT, PROGRESS_AMOUNT - currentProgress,
                 PROGRESS_AMOUNT, progressItem);
             inv.markDirty();
@@ -144,7 +153,7 @@ public class MassFabricator extends SlimefunItem implements InventoryBlock, Ener
             } else {
                 inv.replaceExistingItem(OUTPUT_SLOT, ((ItemStack) Items.UU_MATTER).clone());
             }
-            progress.remove(pos);
+            PROGRESS_STORE.save(pos, location, 0);
             ChestMenuUtils.updateProgressbar(inv, PROGRESS_SLOT, PROGRESS_AMOUNT, PROGRESS_AMOUNT, progressItem);
             inv.markDirty();
         }

@@ -18,6 +18,7 @@ import me.mrCookieSlime.CSCoreLibPlugin.Configuration.Config;
 import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
 import me.mrCookieSlime.Slimefun.api.BlockStorage;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
@@ -26,9 +27,7 @@ import org.bukkit.inventory.ItemStack;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 public class Recycler extends SlimefunItem implements InventoryBlock, EnergyNetComponent, PoweredMachine {
 
@@ -41,9 +40,11 @@ public class Recycler extends SlimefunItem implements InventoryBlock, EnergyNetC
     private static final int INPUT_SLOT = 11;
     private static final int OUTPUT_SLOT = 15;
     private static final int PROGRESS_SLOT = 13;
-    private static final int PROGRESS_AMOUNT = 10; // Divide by 2 for seconds it takes
+    static final int PROGRESS_AMOUNT = 10; // Divide by 2 for seconds it takes
+    static final String PROGRESS_KEY = "recycler-progress";
 
-    private static final Map<BlockPosition, Integer> progress = new HashMap<>();
+    private static final MachineProgressStore PROGRESS_STORE =
+        new MachineProgressStore(PROGRESS_KEY, PROGRESS_AMOUNT, -1);
 
     private static final CustomItemStack progressItem = new CustomItemStack(Material.DEAD_BUSH, "&7Progress");
 
@@ -58,7 +59,12 @@ public class Recycler extends SlimefunItem implements InventoryBlock, EnergyNetC
             new BlockBreakHandler(false, false) {
                 @Override
                 public void onPlayerBreak(BlockBreakEvent event, ItemStack item, List<ItemStack> drops) {
-                    BlockMenu blockMenu = BlockStorage.getInventory(event.getBlock());
+                    Block block = event.getBlock();
+                    Location location = block.getLocation();
+                    BlockPosition pos = new BlockPosition(block.getWorld(), block.getX(), block.getY(), block.getZ());
+                    PROGRESS_STORE.clear(pos, location);
+
+                    BlockMenu blockMenu = BlockStorage.getInventory(block);
                     if (blockMenu != null) {
                         blockMenu.dropItems(blockMenu.getLocation(), INPUT_SLOT, OUTPUT_SLOT);
                     }
@@ -100,42 +106,44 @@ public class Recycler extends SlimefunItem implements InventoryBlock, EnergyNetC
 
         @Nullable final ItemStack input = inv.getItemInSlot(INPUT_SLOT);
         @Nullable final ItemStack output = inv.getItemInSlot(OUTPUT_SLOT);
-        if (input == null || input.getType() == Material.AIR
-            || (output != null
+        if (output != null
             && (output.getType() != Items.SCRAP.getType()
             || output.getAmount() == output.getMaxStackSize()
-            || !Items.SCRAP.getItem().isItem(output)))
+            || !Items.SCRAP.getItem().isItem(output))
         ) {
             return;
         }
 
+        final Location location = b.getLocation();
         final BlockPosition pos = new BlockPosition(b.getWorld(), b.getX(), b.getY(), b.getZ());
-        int currentProgress = progress.getOrDefault(pos, -1);
+        int currentProgress = PROGRESS_STORE.load(pos, location);
 
-        // Process first tick - remove an input and put it in map.
-        if (currentProgress == -1 && takePower(b)) {
+        // Process first tick - remove an input and persist active cycle.
+        if (currentProgress == -1) {
+            if (input == null || input.getType() == Material.AIR || !takePower(b)) {
+                return;
+            }
             inv.consumeItem(INPUT_SLOT);
-            progress.put(pos, 0);
+            PROGRESS_STORE.save(pos, location, 0);
             inv.markDirty();
             return;
         }
 
-        // No progress and no input item, no tick needed. Or if there was no power (but can be processed)
-        if (currentProgress == -1 || !takePower(b)) {
+        if (!takePower(b)) {
             return;
         }
 
-        if (currentProgress == PROGRESS_AMOUNT) {
+        if (currentProgress >= PROGRESS_AMOUNT) {
             if (output != null && output.getAmount() > 0) {
                 output.setAmount(output.getAmount() + 1);
             } else {
                 inv.replaceExistingItem(OUTPUT_SLOT, ((ItemStack) Items.SCRAP).clone());
             }
-            progress.remove(pos);
+            PROGRESS_STORE.save(pos, location, -1);
             ChestMenuUtils.updateProgressbar(inv, PROGRESS_SLOT, PROGRESS_AMOUNT, PROGRESS_AMOUNT, progressItem);
             inv.markDirty();
         } else {
-            progress.put(pos, ++currentProgress);
+            PROGRESS_STORE.save(pos, location, ++currentProgress);
             ChestMenuUtils.updateProgressbar(inv, PROGRESS_SLOT, PROGRESS_AMOUNT - currentProgress, PROGRESS_AMOUNT,
                 progressItem);
         }
