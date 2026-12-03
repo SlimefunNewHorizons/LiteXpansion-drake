@@ -243,7 +243,7 @@
         </repository>
         <repository>
             <id>bstats-repo</id>
-            <url>https://repo.codemc.org/repository/maven-public/</url>
+            <url>https://repo.codemc.io/repository/maven-public/</url>
         </repository>
         <repository>
             <id>enginehub-repo</id>
